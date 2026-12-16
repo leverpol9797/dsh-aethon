@@ -57,6 +57,8 @@ window.__ModuleLoader__.load({
       httpPort: 'HTTP proxy port',
       proxyDsh: 'Route DSH requests through the tunnel',
       proxyShell: 'Give shell commands the proxy environment',
+      upstreamShim: 'upstream-shim',
+      upstreamShimHint: 'http://127.0.0.1:8790',
       autostart: 'Start when the plugin loads',
       binaryPath: 'Aether binary',
       binaryPathHint: 'Empty uses <DSH home>/aether/aether.',
@@ -108,6 +110,8 @@ window.__ModuleLoader__.load({
       httpPort: 'پورت پروکسی HTTP',
       proxyDsh: 'درخواست‌های DSH از تونل رد شوند',
       proxyShell: 'دستورات شل محیط پروکسی بگیرند',
+      upstreamShim: 'upstream-shim',
+      upstreamShimHint: 'http://127.0.0.1:8790',
       autostart: 'هنگام بارگذاری پلاگین شروع شود',
       binaryPath: 'باینری Aether',
       binaryPathHint: 'خالی یعنی <DSH home>/aether/aether.',
@@ -296,6 +300,17 @@ window.__ModuleLoader__.load({
             h('label', { style: { ...row, marginBottom: 0, cursor: 'pointer' } },
               h('input', { type: 'checkbox', checked: Boolean(field('autostart', false)), onChange: event => edit('autostart', event.target.checked) }),
               t('autostart'))),
+          h('label', { style: { ...row, marginBottom: 0, cursor: 'pointer' } },
+            h('input', {
+              type: 'checkbox',
+              checked: Boolean(field('upstreamShim', false)),
+              onChange: event => {
+                edit('upstreamShim', event.target.checked)
+                void act(event.target.checked ? 'shim-start' : 'shim-stop')
+              },
+            }),
+            t('upstreamShim')),
+          h('p', { style: { ...hint, marginTop: -4, marginBottom: 8 } }, t('upstreamShimHint')),
           h('details', null,
             h('summary', { style: { ...hint, cursor: 'pointer' } }, t('advanced')),
             h(Field, { label: t('binaryPath'), hint: t('binaryPathHint') },

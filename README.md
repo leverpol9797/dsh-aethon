@@ -8,6 +8,7 @@ This plugin supervises that process and wires its proxies into the Harness:
 
 - **DSH requests** go through the tunnel while it runs (the plugin passes `dispatcher` to the previous `fetch`, so it composes with other fetch wrappers instead of replacing them).
 - **Shell commands** spawned by the Harness inherit `HTTP_PROXY` / `HTTPS_PROXY` / `ALL_PROXY` (with `NO_PROXY` for local addresses).
+- **Upstream shim** (optional): a local forwarder on `http://127.0.0.1:8790` for apps that cannot be told to use a proxy. Point such an app's upstream URL at the shim and its requests leave through the tunnel.
 - **The settings card** shows the process status, the local proxy addresses and the recent log, and provides start / stop / restart controls.
 
 ## Verified on a filtered network
@@ -88,6 +89,7 @@ The first scan can take a minute or two; Aether retries by itself when a scan fi
 | HTTP proxy port | `1820` | Local HTTP CONNECT listener |
 | Route DSH requests | on | Install the fetch override while running |
 | Shell proxy environment | on | Export proxy variables while running |
+| upstream-shim | off | Serve the forwarder on `http://127.0.0.1:8790` |
 | Start when the plugin loads | off | Autostart after an app restart |
 
 ## Host API
@@ -100,10 +102,22 @@ The same-origin route `/aether/api` (registered on the Web carrier) is the contr
 | `POST {"action":"start"}` | Spawn the process and install the proxy wiring |
 | `POST {"action":"stop"}` | Release the wiring and terminate the process |
 | `POST {"action":"restart"}` | Stop, wait for exit, start again |
+| `POST {"action":"shim-start"}` | Serve the upstream shim on port 8790 |
+| `POST {"action":"shim-stop"}` | Stop the upstream shim |
 
 ```sh
 curl -X POST -H 'content-type: application/json' -d '{"action":"start"}' http://127.0.0.1:3080/aether/api
 ```
+
+## Upstream shim
+
+Some local apps (an OpenAI-compatible proxy, for example) have no proxy setting of their own, so their outbound requests cannot be pointed at the tunnel. Turn **upstream-shim** on and the plugin serves a small forwarder on `http://127.0.0.1:8790`:
+
+- it forwards every request to `https://opencode.ai/inference/openai/v1` (the default upstream) through the tunnel's HTTP proxy, streaming the response back;
+- set the local app's *upstream URL* to `http://127.0.0.1:8790`; its own headers, identity, and request bodies are forwarded untouched;
+- the shim starts and stops with the toggle (and with the tunnel), and only listens on loopback.
+
+This is how a local proxy can benefit from the tunnel's exit address without changing its configuration file.
 
 ## How it works
 
@@ -153,6 +167,7 @@ icon.svg                 Plugin icon
 
 ### تنظیمات مهم
 - **Route DSH requests**: درخواست‌های خود DSH از تونل رد شوند (هاست‌های محلی همیشه مستقیم می‌روند)
+- **upstream-shim**: یک فورواردر محلی روی `http://127.0.0.1:8790` برای برنامه‌های محلی که خودشان تنظیم پروکسی ندارند؛ آدرس upstream آن برنامه را روی این بگذارید تا ترافیکش از تونل برود.
 - **Shell proxy environment**: متغیرهای پروکسی به دستورات شل تزریق شوند
 - **Start when the plugin loads**: شروع خودکار بعد از باز شدن برنامه (پیش‌فرض خاموش)
 - **Extra arguments**: آرگومان‌های اضافه‌ی Aether مثل `--exit-loc DE` یا `--upstream socks5://...`

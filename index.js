@@ -19,6 +19,7 @@
 import z from '@deepseek-ai/schemastery'
 import { spawn } from 'node:child_process'
 import { existsSync, mkdirSync } from 'node:fs'
+import http from 'node:http'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 
@@ -48,12 +49,23 @@ export const Config = z.object({
   proxyDsh: z.boolean().default(true).volatile(),
   /** Give shell commands the tunnel as their proxy environment. */
   proxyShell: z.boolean().default(true).volatile(),
+  /** Serve the upstream shim local apps point their upstream URL at. */
+  upstreamShim: z.boolean().default(false).volatile(),
   /** Start the tunnel when the plugin loads. */
   autostart: z.boolean().default(false).volatile(),
 })
 
 /** Route the settings card uses. */
 const API_PATH = '/aether/api'
+
+/** Port the upstream shim listens on. */
+export const SHIM_PORT = 8790
+
+/** Upstream the shim forwards to by default. */
+export const SHIM_TARGET = 'https://opencode.ai/inference/openai/v1'
+
+/** Hop-by-hop headers the shim never forwards. */
+const SHIM_DROP_HEADERS = new Set(['host', 'connection', 'keep-alive', 'transfer-encoding', 'upgrade', 'proxy-connection', 'te', 'trailer'])
 
 /** Lines kept in memory for the card's log view. */
 const LOG_LIMIT = 400
@@ -203,6 +215,72 @@ function isLocalRequest(input) {
 }
 
 /**
+ * Start the upstream shim: a local HTTP forwarder for apps that cannot be told
+ * to use a proxy themselves. Point such an app's upstream URL at the shim, and
+ * the shim dials the real upstream through the tunnel's HTTP proxy.
+ * @param options - listen port, upstream target, and the HTTP proxy to dial through.
+ * @returns the listening handle; close() stops the listener and its proxy agent.
+ */
+export async function startUpstreamShim(options) {
+  const port = Number(options?.port ?? SHIM_PORT)
+  const target = String(options?.target ?? SHIM_TARGET).replace(/\/+$/, '')
+  const proxy = options?.proxy
+  const undici = await import('undici')
+  const agent = proxy ? new undici.ProxyAgent(proxy) : undefined
+  const server = http.createServer(async (req, res) => {
+    try {
+      const headers = {}
+      for (const [name, value] of Object.entries(req.headers)) {
+        if (value === undefined || SHIM_DROP_HEADERS.has(name.toLowerCase())) continue
+        headers[name] = Array.isArray(value) ? value.join(', ') : value
+      }
+      const chunks = []
+      for await (const chunk of req) chunks.push(chunk)
+      const body = Buffer.concat(chunks)
+      const upstream = await undici.fetch(target + (req.url || '/'), {
+        method: req.method,
+        headers,
+        ...body.length > 0 ? { body } : {},
+        redirect: 'manual',
+        signal: AbortSignal.timeout(600_000),
+        ...agent === undefined ? {} : { dispatcher: agent },
+      })
+      const out = {}
+      upstream.headers.forEach((value, name) => {
+        if (['content-encoding', 'content-length', 'transfer-encoding'].includes(name)) return
+        out[name] = value
+      })
+      res.writeHead(upstream.status, out)
+      if (upstream.body) {
+        for await (const chunk of upstream.body) {
+          if (!res.write(chunk)) await new Promise(resolve => res.once('drain', resolve))
+        }
+      }
+      res.end()
+    } catch (error) {
+      if (!res.headersSent) res.writeHead(502, { 'content-type': 'text/plain; charset=utf-8' })
+      res.end(`upstream shim error: ${error?.message ?? error}`)
+    }
+  })
+  await new Promise((resolve, reject) => {
+    server.once('error', reject)
+    server.listen(port, '127.0.0.1', resolve)
+  })
+  return {
+    port,
+    url: `http://127.0.0.1:${port}`,
+    close: async () => {
+      await new Promise(resolve => server.close(() => resolve()))
+      try {
+        await agent?.close()
+      } catch {
+        /* a closed agent is harmless */
+      }
+    },
+  }
+}
+
+/**
  * Mount the supervised tunnel, its proxy wiring, and the settings API.
  * @param ctx - the plugin context.
  * @param config - the validated plugin config.
@@ -213,6 +291,8 @@ export function apply(ctx, config) {
   let dshProxy = null
   /** Disposer of the shell environment override, when installed. */
   let shellProxy = null
+  /** Running upstream shim handle, when serving. */
+  let shim = null
 
   /** Release the fetch and shell overrides. */
   const releaseProxies = () => {
@@ -225,6 +305,30 @@ export function apply(ctx, config) {
       const dispose = shellProxy
       shellProxy = null
       dispose()
+    }
+  }
+
+  /** Serve the upstream shim on its port through the tunnel's HTTP proxy. */
+  const startShim = async () => {
+    if (shim) return
+    const port = portOf(config, 'httpPort', 1820)
+    try {
+      shim = await startUpstreamShim({ port: SHIM_PORT, target: SHIM_TARGET, proxy: `http://127.0.0.1:${port}` })
+      pushLog(state, `upstream shim listening on ${shim.url}`)
+    } catch (error) {
+      pushLog(state, `upstream shim unavailable: ${error?.message ?? error}`)
+    }
+  }
+
+  /** Stop the upstream shim. */
+  const stopShim = async () => {
+    if (!shim) return
+    const running = shim
+    shim = null
+    try {
+      await running.close()
+    } catch {
+      /* closing a closed shim is harmless */
     }
   }
 
@@ -285,6 +389,8 @@ export function apply(ctx, config) {
     },
     dshProxied: dshProxy !== null,
     shellProxied: shellProxy !== null,
+    shimRunning: shim !== null,
+    shimUrl: `http://127.0.0.1:${SHIM_PORT}`,
     logs: state.logs.slice(-120),
   })
 
@@ -313,12 +419,14 @@ export function apply(ctx, config) {
     })
     if (read(config, 'proxyDsh', true)) await installDshProxy()
     if (read(config, 'proxyShell', true)) installShellProxy()
+    if (read(config, 'upstreamShim', false)) await startShim()
     return status()
   }
 
   /** Stop the tunnel and release its proxy wiring. */
   const stop = () => {
     releaseProxies()
+    void stopShim()
     const child = state.child
     if (!child) return status()
     try {
@@ -386,6 +494,8 @@ export function apply(ctx, config) {
       if (data?.action === 'start') await start()
       else if (data?.action === 'stop') stop()
       else if (data?.action === 'restart') await restart()
+      else if (data?.action === 'shim-start') await startShim()
+      else if (data?.action === 'shim-stop') await stopShim()
       else {
         send(400, { ok: false, error: 'unknown action' })
         return
@@ -398,6 +508,7 @@ export function apply(ctx, config) {
 
   ctx.effect(() => () => {
     releaseProxies()
+    void stopShim()
     const child = state.child
     state.child = null
     if (child) {

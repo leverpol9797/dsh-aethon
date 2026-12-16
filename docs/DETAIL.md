@@ -6,6 +6,7 @@ A supervised [Aether](https://github.com/CluvexStudio/Aether) tunnel with local 
 
 - Runs one Aether process with the chosen protocol, carrier, scan mode, address family, and obfuscation profile.
 - While it runs, outbound DSH requests can go through its HTTP CONNECT proxy, and shell commands can inherit the same proxy environment.
+- The optional **upstream-shim** serves a small forwarder on `http://127.0.0.1:8790` for local apps that cannot be configured with a proxy: set the app's upstream URL to the shim and its requests leave through the tunnel.
 - Shows the process status, the proxy addresses, and the recent log lines in the settings card, with start, stop, and restart controls.
 
 ## Using it
