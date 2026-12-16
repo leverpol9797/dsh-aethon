@@ -1,0 +1,7 @@
+{
+  "meta": {
+    "title": "Aether tunnel",
+    "description": "Userspace MASQUE/WARP tunnel with local proxies for DSH requests and shell commands.",
+    "detail": "docs/DETAIL.md"
+  }
+}

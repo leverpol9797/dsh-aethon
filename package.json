@@ -1,0 +1,39 @@
+{
+  "name": "@local/dsh-aether",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Aether (MASQUE/WARP) tunnel for DeepSeek Harness: supervised local proxy with HTTP/SOCKS listeners, DSH request routing, and shell environment",
+  "type": "module",
+  "exports": {
+    ".": "./index.js",
+    "./client": "./client.js",
+    "./locale/*.json": "./locale/*.json",
+    "./icon": "./icon.svg",
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "index.js",
+    "client.js",
+    "cordis.patch.yml",
+    "locale/*.json",
+    "docs",
+    "icon.svg",
+    "README.md"
+  ],
+  "dependencies": {
+    "@deepseek-ai/schemastery": "file:/opt/dshapp/runtime/node_modules/@deepseek-ai/schemastery",
+    "undici": "file:/opt/dshapp/runtime/node_modules/undici"
+  },
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    },
+    "client": {
+      "platform": "web",
+      "inject": [
+        "@deepseek-ai/dsh-client-ui-plugin-manager",
+        "@deepseek-ai/dsh-client-ui-settings"
+      ]
+    }
+  }
+}

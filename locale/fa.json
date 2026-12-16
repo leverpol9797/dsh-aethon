@@ -1,0 +1,7 @@
+{
+  "meta": {
+    "title": "تونل Aether",
+    "description": "تونل userspace MASQUE/WARP با پروکسی محلی برای درخواست‌های DSH و دستورات شل.",
+    "detail": "docs/DETAIL.md"
+  }
+}
